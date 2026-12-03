@@ -23,7 +23,7 @@ $env:OPENAI_API_KEY = "your-key"
 $env:OPENAI_MODEL = "your-supported-model"
 ```
 
-OpenAI variables are optional; select a model supporting Chat Completions JSON mode. Both providers may charge. Select live mode, confirm authorisation, set a shared request ceiling and optionally enable AI only if permitted to send reviewed data externally. Automated redaction is incomplete. Keep reports private.
+OpenAI variables are optional; select a model supporting Chat Completions JSON mode. Both providers may charge. Select live mode, confirm authorisation, set a shared request ceiling then review the proposed external AI payload in the saved report before opting into AI analysis. Automated redaction is incomplete. Keep reports private.
 
 TrendRadar is optional: run the existing TrendRadar project and its MCP service at `http://127.0.0.1:3333/mcp`. After it has collected data, use the dashboard's import button to get up to ten candidate titles from available dates in the last seven days. Review and edit them before collection. This is a simple recurrence heuristic, not a comprehensive trend ranking.
 

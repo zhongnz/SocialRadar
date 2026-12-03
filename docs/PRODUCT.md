@@ -6,7 +6,7 @@ One local product, one social data supplier. Reuse TrendRadar MCP, TikHub and Op
 2. Enter topics manually or import the last seven calendar days of available TrendRadar news titles.
 3. Review candidates and choose up to ten topics. Exact-title recurrence across available days is a simple heuristic, not a comprehensive trend ranking.
 4. Collect bounded samples using the existing TikHub adapter. One shared request ceiling applies to the entire batch.
-5. Review sample stats and optionally request an evidence-linked AI draft.
+5. Review sample stats and the exact proposed redacted AI payload; explicitly opt in to request an evidence-linked draft.
 6. Download a Markdown report or private JSON evidence bundle. Historic reports live under data/reports.
 
 Demo mode is synthetic and makes no paid API calls. Live collection and external AI processing are independent opt-ins. Confirm applicable rights and review personal data before AI processing. Automatic redaction only covers some common patterns and is not comprehensive. The evidence sample is limited to 60 excerpts per topic and is not random. No population sentiment estimates. The model's references are checked for existence, not semantic entailment. Do not expose the dashboard publicly.

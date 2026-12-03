@@ -3,8 +3,8 @@ import os
 import streamlit as st
 from xhscrawler.provider import Demo, TikHub
 from xhscrawler.trends import DEMO_TOPICS, parse_topics, trendradar_topics
-from xhscrawler.weekly import weekly, history, markdown
-from xhscrawler.analyst import openai_analysis
+from xhscrawler.weekly import weekly, history, markdown, analyse_saved
+from xhscrawler.analyst import openai_analysis, redact
 from xhscrawler.core import dataset
 
 st.set_page_config(page_title="Social Radar", layout="wide")
@@ -38,21 +38,16 @@ with st.form("weekly"):
     comments = b.number_input("每篇最多评论", 0, 50, 10)
     budget = c.number_input("整批 API 请求上限", 1, 100, 40)
     consent = st.checkbox("确认采集、保存权限及付费请求") if live else False
-    use_ai = st.checkbox("调用 OpenAI（样本将发送至外部服务，需确认授权及隐私）") if live else False
-    ai_consent = st.checkbox("已核查样本中个人信息及第三方处理授权") if live else False
     submit = st.form_submit_button("生成周报")
 if submit:
     try:
         topics = parse_topics(raw)
         if live and (not consent or not os.getenv("TIKHUB_API_KEY")):
             raise ValueError("真实模式需要授权及 TIKHUB_API_KEY")
-        if use_ai and (not ai_consent or not os.getenv("OPENAI_API_KEY") or not os.getenv("OPENAI_MODEL")):
-            raise ValueError("AI 模式需要处理授权、OPENAI_API_KEY 和 OPENAI_MODEL")
-        ai = (lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"])) if use_ai else None
         origin = "trendradar_candidates" if raw == st.session_state.get("trend_import") else "manual"
         with st.spinner("采集和生成报告…"):
             weekly(TikHub(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
-                   topics, db, folder, int(posts), int(comments), ai, origin)
+                   topics, db, folder, int(posts), int(comments), None, origin)
     except ValueError as exc:
         st.error(str(exc))
 paths = history(folder)
@@ -82,6 +77,21 @@ for t in batch["topics"]:
             data = dataset(db,t["run_id"])
             st.dataframe(data["notes"])
             st.dataframe(data["comments"])
+if live:
+    with st.expander("可选：审核后生成 AI 分析"):
+        st.warning("以下为拟发送至 OpenAI 的全部文本。自动脱敏不完整；发现个人信息或不允许外传的内容时不要提交。")
+        for t in batch["topics"]:
+            if t.get("evidence"):
+                st.text(redact(t["keyword"]))
+                st.dataframe([{"id":e["id"],"kind":e["kind"],"text":redact(e["text"])} for e in t["evidence"]])
+        consent_ai = st.checkbox("已审核以上文本、确认外传和 AI 分析权限并接受费用", key="ai_"+batch["id"])
+        if st.button("生成 AI 分析", disabled=not consent_ai, key="submit_"+batch["id"]):
+            if not os.getenv("OPENAI_API_KEY") or not os.getenv("OPENAI_MODEL"):
+                st.error("需要 OPENAI_API_KEY 和 OPENAI_MODEL")
+            else:
+                with st.spinner("生成证据关联分析…"):
+                    analyse_saved(selected, lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"]))
+                st.rerun()
 st.caption("非随机样本。AI 草稿及原始文本需人工核查；报告可能含个人信息，勿直接公开。")
 st.download_button("下载周报 Markdown", markdown(batch), "weekly-report.md")
 st.download_button("下载证据 JSON（私用）", json.dumps(batch,ensure_ascii=False,indent=2), "weekly-report.json")

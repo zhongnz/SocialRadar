@@ -45,11 +45,11 @@ async def _load(days, limit, end):
                         raise ValueError("MCP tool error")
                     payload = getattr(result, "structuredContent", None)
                     if not isinstance(payload, dict) or "success" not in payload:
-                        payload = json.loads(next(c.text for c in result.content if c.type == "text"))
+                        payload = json.loads(next((c.text for c in result.content if c.type == "text"), "{}"))
                     if payload.get("success") is not True or not isinstance(payload.get("data"), list) or not payload["data"]:
                         raise ValueError("No usable records")
                     rows.append(payload)
-                except (ValueError, TypeError, AttributeError, StopIteration):
+                except (ValueError, TypeError, AttributeError):
                     missing.append(day)
     return {"topics": rank_titles(rows, limit), "days_requested": days,
             "days_available": len(rows), "missing_dates": missing,

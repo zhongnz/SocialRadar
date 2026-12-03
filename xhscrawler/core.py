@@ -40,6 +40,7 @@ def connect(path):
 def collect(provider, keyword, db_path, posts=5, comments=10):
     if not keyword.strip() or not 1 <= posts <= 30 or not 0 <= comments <= 50:
         raise ValueError("Provide a keyword; posts 1–30, comments 0–50")
+    initial_calls = provider.calls
     with closing(connect(db_path)) as db:
         with db:
             rid = db.execute("INSERT INTO runs(keyword,source,started_at,status) VALUES(?,?,?,?)",
@@ -76,7 +77,7 @@ def collect(provider, keyword, db_path, posts=5, comments=10):
         finally:
             with db:
                 db.execute("UPDATE runs SET finished_at=?, status=?, calls=?, error=? WHERE id=?",
-                           (now(), status, provider.calls, error, rid))
+                           (now(), status, provider.calls-initial_calls, error, rid))
         return dataset(db_path, rid)
 
 

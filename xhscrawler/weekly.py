@@ -63,3 +63,26 @@ def markdown(batch):
                     # Text only; no provider identifiers in exported narrative.
                     lines.append(f"- {e['id']}：{e['text'].replace(chr(10), ' ')}")
     return "\n".join(lines)+"\n"
+
+def analyse_saved(path, ai):
+    """Analyse exactly the saved evidence reviewed by the operator; no new collection."""
+    from .analyst import validate_insights
+    path = Path(path)
+    batch = json.loads(path.read_text(encoding="utf-8"))
+    if batch["source"] != "tikhub":
+        raise ValueError("AI analysis is for reviewed live evidence only")
+    for topic in batch["topics"]:
+        evidence = topic.get("evidence", [])
+        if not evidence or topic.get("analysis_status") == "ai_draft":
+            continue
+        try:
+            topic["insights"] = validate_insights({"insights": ai(topic["keyword"], evidence)}, evidence)
+            topic["analysis_status"] = "ai_draft"
+        except Exception:
+            topic["analysis_status"] = "ai_failed"
+    batch["status"] = "completed" if all(t["status"] == "completed" and t.get("analysis_status") != "ai_failed"
+                                         for t in batch["topics"]) else "partial"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+    return batch
