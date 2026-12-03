@@ -69,7 +69,9 @@ def validate_insights(obj, evidence):
     return out
 
 
-def openai_analysis(keyword, evidence, api_key, model):
+def openai_analysis(keyword, evidence, api_key, model, domain="general"):
+    from .domains import preset
+    focus=preset(domain)["focus"]
     if not api_key or not model:
         raise ValueError("OPENAI_API_KEY and OPENAI_MODEL required")
     safe = [{"id": e["id"], "kind": e["kind"], "text": redact(e["text"])} for e in evidence]
@@ -79,7 +81,7 @@ def openai_analysis(keyword, evidence, api_key, model):
                 "仅依据样本输出中文 JSON: {\"insights\":[{\"category\":\"观点|争议|需求|风险|其他\","
                 "\"claim\":\"简洁且有证据的观察\",\"evidence_ids\":[\"N1\"]}]}。"
                 "每条引用实际 ID；trend_headline 是未经核验的热榜标题，不是已证实事实；区分标题信号、社媒样本观点和推断。不要编造事实、个人信息、情绪比例、因果或全体公众结论。"
-                "证据不足则返回空列表。最多8条。")},
+                "证据不足则返回空列表。最多8条。" + focus)},
                 {"role": "user", "content": json.dumps({"keyword": redact(keyword), "evidence": safe}, ensure_ascii=False)}]}
     req = Request("https://api.openai.com/v1/chat/completions", data=json.dumps(body).encode(),
                   headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})

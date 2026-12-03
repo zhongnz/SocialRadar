@@ -8,16 +8,26 @@ from xhscrawler.weekly import AnalysisInProgress, analyse_saved, history, markdo
 from xhscrawler.analyst import openai_analysis, redact
 from xhscrawler.discovery import discover, query
 from xhscrawler.workflow import execute
+from xhscrawler.domains import DOMAINS, preset, domain_discovery
 
 load_dotenv(".env", interpolate=False)
 st.set_page_config(page_title="Social Radar", layout="wide")
-st.title("Social Radar · 每周热点")
+st.title("SocialRadar · 每周热点")
+domain=st.sidebar.selectbox("监测频道",list(DOMAINS),format_func=lambda d:preset(d)["name"])
+config=preset(domain)
+if st.session_state.get("active_domain") != domain:
+    for k in ("topics","pending_topics","trend_result","discovery","discovery_今日热点","discovery_本周热点"):
+        st.session_state.pop(k,None)
+    st.session_state["active_domain"]=domain
 providers = {"离线演示": Demo, "抖音实时采集": Douyin, "小红书实时采集": TikHub}
 provider_type = providers[st.radio("模式", list(providers), horizontal=True)]
 live = provider_type is not Demo
 mode = provider_type.storage_mode
 post_label = "笔记" if provider_type is TikHub else "作品"
 db, folder = f"data/{mode}.sqlite", f"data/reports/{mode}"
+if domain!="general":
+    folder += "/"+domain
+    st.caption(config["focus"])
 if not live:
     st.warning("离线社媒数据为虚构演示；若查询 TrendRadar，热榜为独立真实来源，不会混入演示报告。")
 page = st.sidebar.radio("导航", ["工作台 / 报告","今日热点","本周热点","系统设置"])
@@ -33,25 +43,43 @@ if page == "系统设置":
         except Exception:
             st.error("连接失败")
     st.stop()
+def load_candidates(days):
+    if domain=="general":
+        return discover(days)
+    return domain_discovery(domain,days,data_dir="data")
+
 if page in ("今日热点","本周热点"):
     st.subheader(page)
     if st.button("刷新热点"):
         try:
             with st.spinner("查询 TrendRadar"):
-                st.session_state["discovery_"+page]=discover(1 if page=="今日热点" else 7)
+                st.session_state["discovery_"+page]=load_candidates(1 if page=="今日热点" else 7)
         except Exception:
             st.error("TrendRadar 不可用；检查服务和数据积累。")
+    if domain!="general" and live:
+        allowed=st.checkbox("确认付费榜单请求与数据权限",key="board_consent_"+page)
+        if st.button("获取抖音专项榜单",disabled=not allowed):
+            if not os.getenv("TIKHUB_API_KEY"):
+                st.error("需要 TIKHUB_API_KEY")
+            else:
+                with st.spinner("读取垂直榜单…"):
+                    st.session_state["discovery_"+page]=domain_discovery(domain,1 if page=="今日热点" else 7,Douyin(os.environ["TIKHUB_API_KEY"],len(config["boards"])),data_dir="data")
     current=st.session_state.get("discovery_"+page)
     if current:
         st.caption(f"日期范围：{current['period']}；缺失日期：{current['missing_dates']}")
         if current["unavailable"]:
-            st.warning("部分工具或日期不可用")
+            st.warning("部分工具或日期不可用："+ "；".join(current["unavailable"]))
+        if domain!="general":
+            st.caption("候选未经领域分类或核验；专项榜单是查询时的快照，不是历史一周全量。")
+            st.write("专项榜单请求数",current.get("board_calls",0))
+            if current.get("boards"):
+                st.dataframe(current["boards"])
         if page=="今日热点":
             st.dataframe(current["daily_keywords"])
             st.dataframe(current["latest"])
         st.subheader("聚合事件候选")
         st.dataframe(current["candidates"])
-        if current["summary"]:
+        if current["summary"] and domain=="general":
             st.markdown(current["summary"])
         if current["candidates"] and st.button("将前3个候选加入工作台"):
             st.session_state["pending_topics"]="\n".join(c["keyword"] for c in current["candidates"][:3])
@@ -61,7 +89,7 @@ if page in ("今日热点","本周热点"):
 if st.button("从本地 TrendRadar 读取近7天热点"):
     try:
         with st.spinner("读取已有热榜…"):
-            found = discover()
+            found = load_candidates(7)
         st.session_state["trend_result"] = found
         st.session_state["discovery"] = found
     except Exception:
@@ -77,7 +105,7 @@ if found:
 if "pending_topics" in st.session_state:
     st.session_state["topics"] = st.session_state.pop("pending_topics")
 if "topics" not in st.session_state:
-    st.session_state["topics"] = "\n".join(DEMO_TOPICS) if not live else ""
+    st.session_state["topics"] = "\n".join(config["demo"]) if not live else ""
 with st.form("weekly"):
     raw = st.text_area("本周主题（每行一个，可编辑）", key="topics")
     a,b,c = st.columns(3)
@@ -93,7 +121,7 @@ if submit:
             raise ValueError("真实模式需要授权及 TIKHUB_API_KEY")
         with st.spinner("采集和生成报告…"):
             execute(provider_type(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
-                    topics, posts=int(posts), comments=int(comments), discovery=st.session_state.get("discovery") if live else None)
+                    topics, posts=int(posts), comments=int(comments), discovery=st.session_state.get("discovery") if live else None, domain=domain)
     except ValueError as exc:
         st.error(str(exc))
 paths = history(folder)
@@ -152,7 +180,7 @@ if live:
             else:
                 try:
                     with st.spinner("生成证据关联分析…"):
-                        analyse_saved(selected, lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"]))
+                        analyse_saved(selected, lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"], domain=batch.get("domain","general")))
                 except AnalysisInProgress:
                     st.info("此报告正在另一个会话中分析。")
                 else:

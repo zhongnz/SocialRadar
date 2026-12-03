@@ -85,7 +85,7 @@ def candidate_rows(payload,limit=10):
     return out
 
 
-def discover(days=7,limit=10,client=query):
+def discover(days=7,limit=10,client=query,platforms=None):
     dates=period(days)
     end=datetime.fromisoformat(dates["end"]).date()
     calls=[("latest","get_latest_news",{"limit":50,"include_url":True}),
@@ -95,6 +95,10 @@ def discover(days=7,limit=10,client=query):
     for offset in range(days):
         day=(end-timedelta(days=offset)).isoformat()
         calls.append((day,"get_news_by_date",{"date_range":day,"limit":1,"include_url":False}))
+    if platforms:
+        for _,tool,args in calls:
+            if tool in {"get_latest_news","aggregate_news","get_news_by_date"}:
+                args["platforms"]=platforms
     result=client(calls)
     missing=[key for key,_,_ in calls[4:] if not rows(result.get(key,{}))]
     return {"period":dates,"missing_dates":missing,"latest":rows(result.get("latest",{})),
@@ -118,6 +122,6 @@ def event_context(keyword, dates, missing_dates=(), client=query):
     for t in rows(result.get("trend",{})):
         if isinstance(t.get("date"),str):
             # Upstream inserts zeros for missing dates: mask known gaps.
-            trend.append({"date":t["date"],"count":None if t["date"] in missing_dates else t.get("count")})
-    return {"period":dates,"missing_dates":list(missing_dates),"related":news,"trend":trend,
+            trend.append({"date":t["date"],"count":None if missing_dates is None or t["date"] in missing_dates else t.get("count")})
+    return {"period":dates,"missing_dates":None if missing_dates is None else list(missing_dates),"related":news,"trend":trend,
             "unavailable":[k for k in ("related","trend") if result.get(k,{}).get("success") is not True]}

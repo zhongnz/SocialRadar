@@ -1,12 +1,12 @@
-# xhsCrawler / Social Radar
+# SocialRadar
 
 A local weekly topic research tool for Douyin and Xiaohongshu. Python 3.10+, SQLite, Streamlit. Uses TrendRadar for discovery, TikHub for data and optional OpenAI for evidence-linked analysis.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/zhongnz/xhsCrawler.git
-cd xhsCrawler
+git clone https://github.com/zhongnz/SocialRadar.git
+cd SocialRadar
 python -m pip install -r requirements.txt
 python -m streamlit run weekly_app.py
 ```
@@ -65,3 +65,9 @@ python -m xhscrawler.workflow
 ```
 
 Live: `python -m xhscrawler.workflow --live --authorised --limit 3 --max-calls 40`. The optional scheduler uses `ENABLE_LIVE_SCHEDULE=true` in .env and `docker compose --profile scheduled up -d --build`; it runs Monday from 09:00 China time, once per week, and only generates local evidence reports. External AI still requires review in the dashboard. To disable: `docker compose stop scheduler`. See [architecture](docs/ARCHITECTURE.md).
+
+## Domain channels (v0.4)
+
+Select 通用热点 / 网络热梗 / 游戏热点 in the sidebar. Today/weekly pages query TrendRadar sources for that channel. In live mode, explicitly approve optional paid Douyin vertical boards (memes: up to 4 calls, gaming: up to 2). Board response mapping is conservative and must be verified with real samples; unsupported responses are shown as unavailable. Board discovery and manual collection have separate request ceilings; CLI automatic discovery shares one provider request cap. Board snapshots are saved locally, not reconstructed for earlier dates. Imported candidates need review: source category does not prove domain relevance.
+
+Domain demo: `python -m xhscrawler.workflow --domain memes`. Live automatic: `python -m xhscrawler.workflow --live --authorised --domain gaming --max-calls 40`. Only vertical board candidates are selected automatically. Manual keywords can use either existing provider. Reports are separated by channel and provider; reviewed AI analysis uses a channel-specific prompt. Existing general reports remain unchanged.

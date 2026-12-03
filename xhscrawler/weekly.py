@@ -13,10 +13,10 @@ from .provider import Douyin, LIVE_PROVIDERS, TikHub
 from .trends import parse_topics
 
 
-def weekly(provider, topics, db, report_dir, posts=5, comments=10, ai=None, origin="manual", contexts=None):
+def weekly(provider, topics, db, report_dir, posts=5, comments=10, ai=None, origin="manual", contexts=None, domain="general", discovery_calls=0):
     topics = parse_topics("\n".join(topics))
     batch = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
-             "source": provider.source, "topic_origin": origin, "topics": [], "calls": 0,
+             "source": provider.source, "domain":domain, "discovery_calls":discovery_calls, "topic_origin": origin, "topics": [], "calls": 0,
              "requested_topics": topics, "status": "running"}
     contexts = contexts or {}
     initial_calls = provider.calls
@@ -75,13 +75,17 @@ def report_dataset(db, batch, topic):
 
 
 def markdown(batch):
+    from .domains import preset
+    label = preset(batch.get("domain","general"))["name"]
     platform = {Douyin.source: "抖音", TikHub.source: "小红书"}.get(batch["source"], "")
     post_label = "笔记" if batch["source"] == TikHub.source else "作品"
-    lines = [f"# {platform}每周热点与舆情简报", "",
+    lines = [f"# {platform}{label}每周热点与舆情简报", "",
              f"生成时间：{batch['created_at']} | 来源：{batch['source']} | 状态：{batch['status']}",
              f"主题来源：{batch['topic_origin']} | API 请求：{batch['calls']}", "",
              f"范围：采集时请求最近一周{post_label}；评论可能早于该区间。非随机样本，不代表全体用户。",
              "AI 草稿仅供核查，引用 ID 有效不等于事实已验证。"]
+    if batch.get("discovery_calls"):
+        lines.append(f"另有本次自动发现 API 请求：{batch['discovery_calls']}")
     if batch["source"] == "synthetic_demo":
         lines += ["**当前报告使用虚构演示数据。**"]
     for i,t in enumerate(batch["topics"],1):
