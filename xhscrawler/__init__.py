@@ -1,0 +1,1 @@
+"""Minimal Xiaohongshu topic collector."""
