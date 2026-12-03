@@ -1,43 +1,48 @@
-# xhsCrawler
+# xhsCrawler / Social Radar
 
-A small Xiaohongshu (RedNote) research collector for weekly topic monitoring. Python 3.10+, SQLite, optional Streamlit. No browser automation or large-scale scraping.
+A local Xiaohongshu weekly topic research MVP. Python 3.10+, SQLite, Streamlit. Reuses TrendRadar for discovery, TikHub for data and optional OpenAI for evidence-linked analysis.
 
 ## Quick start
 
 ```sh
 git clone https://github.com/zhongnz/xhsCrawler.git
 cd xhsCrawler
+python -m pip install -r requirements.txt
+python -m streamlit run weekly_app.py
+```
+
+Choose offline demo, enter topics, generate a weekly report and download it. All demo data is **synthetic**. The original single-keyword dashboard remains available with `python -m streamlit run app.py`.
+
+## Live use
+
+After verifying collection, storage, analysis and onward processing rights, set local environment variables (PowerShell syntax):
+
+```powershell
+$env:TIKHUB_API_KEY = "your-key"
+$env:OPENAI_API_KEY = "your-key"
+$env:OPENAI_MODEL = "your-supported-model"
+```
+
+OpenAI variables are optional; select a model supporting Chat Completions JSON mode. Both providers may charge. Select live mode, confirm authorisation, set a shared request ceiling and optionally enable AI only if permitted to send reviewed data externally. Automated redaction is incomplete. Keep reports private.
+
+TrendRadar is optional: run the existing TrendRadar project and its MCP service at `http://127.0.0.1:3333/mcp`. After it has collected data, use the dashboard's import button to get up to ten candidate titles from available dates in the last seven days. Review and edit them before collection. This is a simple recurrence heuristic, not a comprehensive trend ranking.
+
+## CLI and tests
+
+```sh
 python -m xhscrawler collect "AI智能眼镜" --demo
 python -m xhscrawler export --db data/demo.sqlite --out data/demo.json
 python -m unittest discover -s tests -v
 ```
 
-The demo contains **synthetic data**, not actual Xiaohongshu records.
-
-Optional local UI:
-
-```sh
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
-```
-
-## Live collection
-
-Use an authorised TikHub account only after confirming the intended collection, storage and analysis rights, including any export or onward processing. TikHub is a third-party provider, not the platform's official API. Requests may incur fees, even for upstream errors. Do not publish credentials or collected data.
-
-Set the API key in your local environment (PowerShell: `$env:TIKHUB_API_KEY = "your-key"`; bash: `export TIKHUB_API_KEY="your-key"`). Then:
+Live CLI (requires authorisation and TIKHUB_API_KEY):
 
 ```sh
 python -m xhscrawler collect "AI智能眼镜" --live --authorised --posts 5 --comments 10 --max-calls 15
-python -m xhscrawler export --db data/live.sqlite --out data/live.json
 ```
 
-The default live search filters to the past week. The comment sample is latest-first, not a representative survey, and can include older comments on eligible notes. The collector uses a hard request cap per run, sequential calls, no automatic paid retries, and does not download media or collect profile fields. A run can be partial; inspect its status and counts. Live response shapes have not yet been validated with a paid API key. Synthetic parser tests are not evidence of provider availability.
+The provider requests notes from the past week; comments can be older. The dataset is a bounded sample, not representative of all users. API calls are sequential, capped, without automatic paid retries. Do not publish collected data or credentials. Enforce applicable retention and deletion requirements; local data is gitignored. The dashboard binds to localhost.
 
-The dashboard is local-only by default. Export contains comment text that may include personal information; keep it private and review/redact it before external processing. Use a retention policy consistent with your authorisation; remove local databases and exports when no longer permitted.
+See [product scope](docs/PRODUCT.md) and [collector scope](docs/MVP.md). Live TikHub response mappings, TrendRadar MCP connection and OpenAI integration still require real end-to-end smoke tests; mocked tests are not proof of availability.
 
-## Design
-
-See [MVP scope](docs/MVP.md). Start with keyword-driven collection; TrendRadar integration and AI summaries come after the live data contract is verified.
-
-Provider documentation: [search](https://docs.tikhub.io/420136398e0), [detail](https://docs.tikhub.io/420136391e0), [comments](https://docs.tikhub.io/420136394e0).
+Provider docs: [search](https://docs.tikhub.io/420136398e0), [detail](https://docs.tikhub.io/420136391e0), [comments](https://docs.tikhub.io/420136394e0). [TrendRadar MCP](https://trendradar.sandev.cc/zh/docs/mcp/).

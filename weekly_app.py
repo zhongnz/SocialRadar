@@ -1,0 +1,87 @@
+import json
+import os
+import streamlit as st
+from xhscrawler.provider import Demo, TikHub
+from xhscrawler.trends import DEMO_TOPICS, parse_topics, trendradar_topics
+from xhscrawler.weekly import weekly, history, markdown
+from xhscrawler.analyst import openai_analysis
+from xhscrawler.core import dataset
+
+st.set_page_config(page_title="Social Radar", layout="wide")
+st.title("Social Radar · 小红书每周热点")
+st.caption("热点 → 笔记与评论 → 证据 → 周报")
+live = st.radio("模式", ["离线演示", "真实采集"], horizontal=True) == "真实采集"
+mode = "live" if live else "demo"
+db, folder = f"data/{mode}.sqlite", f"data/reports/{mode}"
+if not live:
+    st.warning("离线演示全部为虚构数据，不是实际舆情。")
+if st.button("从本地 TrendRadar 读取近7天热点"):
+    try:
+        with st.spinner("读取已有热榜…"):
+            found = trendradar_topics()
+        st.session_state["trend_result"] = found
+    except Exception:
+        st.error("TrendRadar MCP 不可用，请检查本地 3333 端口、历史数据及 mcp 依赖。")
+found = st.session_state.get("trend_result")
+if found:
+    st.caption(f"可用日期 {found['days_available']}/{found['days_requested']}；按标题出现天数排序，非全网热度。")
+    if found["missing_dates"]:
+        st.write("缺少数据日期：", found["missing_dates"])
+    st.dataframe(found["topics"])
+    if st.button("使用前3个候选"):
+        st.session_state["topics"] = "\n".join(x["keyword"] for x in found["topics"][:3])
+        st.session_state["trend_import"] = st.session_state["topics"]
+with st.form("weekly"):
+    raw = st.text_area("本周主题（每行一个，可编辑）", value="\n".join(DEMO_TOPICS) if not live else "", key="topics")
+    a,b,c = st.columns(3)
+    posts = a.number_input("每话题最多笔记", 1, 30, 5)
+    comments = b.number_input("每篇最多评论", 0, 50, 10)
+    budget = c.number_input("整批 API 请求上限", 1, 100, 40)
+    consent = st.checkbox("确认采集、保存权限及付费请求") if live else False
+    use_ai = st.checkbox("调用 OpenAI（样本将发送至外部服务，需确认授权及隐私）") if live else False
+    ai_consent = st.checkbox("已核查样本中个人信息及第三方处理授权") if live else False
+    submit = st.form_submit_button("生成周报")
+if submit:
+    try:
+        topics = parse_topics(raw)
+        if live and (not consent or not os.getenv("TIKHUB_API_KEY")):
+            raise ValueError("真实模式需要授权及 TIKHUB_API_KEY")
+        if use_ai and (not ai_consent or not os.getenv("OPENAI_API_KEY") or not os.getenv("OPENAI_MODEL")):
+            raise ValueError("AI 模式需要处理授权、OPENAI_API_KEY 和 OPENAI_MODEL")
+        ai = (lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"])) if use_ai else None
+        origin = "trendradar_candidates" if raw == st.session_state.get("trend_import") else "manual"
+        with st.spinner("采集和生成报告…"):
+            weekly(TikHub(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
+                   topics, db, folder, int(posts), int(comments), ai, origin)
+    except ValueError as exc:
+        st.error(str(exc))
+paths = history(folder)
+if not paths:
+    st.info("先生成一份周报。")
+    st.stop()
+selected = st.selectbox("历史报告", paths, format_func=lambda p: p.stem)
+batch = json.loads(selected.read_text(encoding="utf-8"))
+a,b,c = st.columns(3)
+a.metric("主题",len(batch["topics"]))
+b.metric("笔记",sum(t.get("stats",{}).get("notes",0) for t in batch["topics"]))
+c.metric("评论",sum(t.get("stats",{}).get("comments",0) for t in batch["topics"]))
+st.caption(f"数据来源：{batch['source']} · 状态：{batch['status']} · 生成时间：{batch['created_at']}")
+if batch["status"] != "completed":
+    st.warning("部分任务或分析未完成，请核查状态。")
+for t in batch["topics"]:
+    with st.expander(t["keyword"]+" · "+t["status"], expanded=True):
+        if "stats" not in t:
+            continue
+        st.write(t["stats"])
+        st.caption("分析状态："+t["analysis_status"])
+        for insight in t["insights"]:
+            st.write(insight["category"]+"："+insight["claim"])
+            st.caption("证据："+", ".join(insight["evidence_ids"]))
+        st.dataframe(t["evidence"])
+        if "run_id" in t:
+            data = dataset(db,t["run_id"])
+            st.dataframe(data["notes"])
+            st.dataframe(data["comments"])
+st.caption("非随机样本。AI 草稿及原始文本需人工核查；报告可能含个人信息，勿直接公开。")
+st.download_button("下载周报 Markdown", markdown(batch), "weekly-report.md")
+st.download_button("下载证据 JSON（私用）", json.dumps(batch,ensure_ascii=False,indent=2), "weekly-report.json")
