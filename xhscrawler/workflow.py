@@ -26,8 +26,13 @@ def execute(provider, topics=None, days=7, limit=3, posts=5, comments=10,
             if not topics:
                 raise ValueError("No available TrendRadar candidates; no paid collection started")
             origin="trendradar_aggregate"
+        if discovery is not None and origin=="manual":
+            candidates={c["keyword"] for c in discovery.get("candidates",[])}
+            if any(t in candidates for t in topics):
+                origin="trendradar_reviewed_candidates"
         dates=(discovery or {}).get("period") or period(days)
         missing=(discovery or {}).get("missing_dates",[])
+        topics=parse_topics("\n".join(topics))
         for topic in topics:
             if discovery is None:
                 continue

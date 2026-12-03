@@ -2,11 +2,11 @@ import json
 import os
 import streamlit as st
 from xhscrawler.provider import Demo, TikHub
-from xhscrawler.trends import DEMO_TOPICS, parse_topics, trendradar_topics
-from xhscrawler.weekly import weekly, history, markdown, analyse_saved
+from xhscrawler.trends import DEMO_TOPICS, parse_topics
+from xhscrawler.weekly import history, markdown, analyse_saved
 from xhscrawler.analyst import openai_analysis, redact
 from xhscrawler.core import dataset
-from xhscrawler.discovery import discover, event_context, query
+from xhscrawler.discovery import discover, query
 from xhscrawler.workflow import execute
 
 st.set_page_config(page_title="Social Radar", layout="wide")
@@ -16,7 +16,7 @@ live = st.radio("模式", ["离线演示", "真实采集"], horizontal=True) == 
 mode = "live" if live else "demo"
 db, folder = f"data/{mode}.sqlite", f"data/reports/{mode}"
 if not live:
-    st.warning("离线演示全部为虚构数据，不是实际舆情。")
+    st.warning("离线社媒数据为虚构演示；若查询 TrendRadar，热榜为独立真实来源，不会混入演示报告。")
 page = st.sidebar.radio("导航", ["工作台 / 报告","今日热点","本周热点","系统设置"])
 if page == "系统设置":
     st.write("TrendRadar MCP", os.getenv("TRENDRADAR_MCP_URL","http://127.0.0.1:3333/mcp"))
@@ -51,7 +51,7 @@ if page in ("今日热点","本周热点"):
         if current["summary"]:
             st.markdown(current["summary"])
         if current["candidates"] and st.button("将前3个候选加入工作台"):
-            st.session_state["topics"]="\n".join(c["keyword"] for c in current["candidates"][:3])
+            st.session_state["pending_topics"]="\n".join(c["keyword"] for c in current["candidates"][:3])
             st.session_state["discovery"]=current
             st.success("已加入；请在左侧切换至工作台。")
     st.stop()
@@ -65,15 +65,18 @@ if st.button("从本地 TrendRadar 读取近7天热点"):
         st.error("TrendRadar MCP 不可用，请检查本地 3333 端口、历史数据及 mcp 依赖。")
 found = st.session_state.get("trend_result")
 if found:
-    st.caption(f"可用日期 {found['days_available']}/{found['days_requested']}；按标题出现天数排序，非全网热度。")
+    st.caption(f"日期范围：{found['period']}；由 TrendRadar 聚合排序，非全网热度。")
     if found["missing_dates"]:
         st.write("缺少数据日期：", found["missing_dates"])
     st.dataframe(found["candidates"])
-    if st.button("使用前3个候选"):
-        st.session_state["topics"] = "\n".join(x["keyword"] for x in found["topics"][:3])
-        st.session_state["trend_import"] = st.session_state["topics"]
+    if found["candidates"] and st.button("使用前3个候选"):
+        st.session_state["pending_topics"] = "\n".join(x["keyword"] for x in found["candidates"][:3])
+if "pending_topics" in st.session_state:
+    st.session_state["topics"] = st.session_state.pop("pending_topics")
+if "topics" not in st.session_state:
+    st.session_state["topics"] = "\n".join(DEMO_TOPICS) if not live else ""
 with st.form("weekly"):
-    raw = st.text_area("本周主题（每行一个，可编辑）", value="\n".join(DEMO_TOPICS) if not live else "", key="topics")
+    raw = st.text_area("本周主题（每行一个，可编辑）", key="topics")
     a,b,c = st.columns(3)
     posts = a.number_input("每话题最多笔记", 1, 30, 5)
     comments = b.number_input("每篇最多评论", 0, 50, 10)
@@ -85,7 +88,6 @@ if submit:
         topics = parse_topics(raw)
         if live and (not consent or not os.getenv("TIKHUB_API_KEY")):
             raise ValueError("真实模式需要授权及 TIKHUB_API_KEY")
-        origin = "trendradar_candidates" if raw == st.session_state.get("trend_import") else "manual"
         with st.spinner("采集和生成报告…"):
             execute(TikHub(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
                     topics, posts=int(posts), comments=int(comments), discovery=st.session_state.get("discovery") if live else None)
@@ -111,7 +113,7 @@ for t in batch["topics"]:
         st.write(t["stats"])
         ctx=t.get("context",{})
         if ctx:
-            st.caption(f"事件 ID：{t.get(\'event_id\')} · 热榜日期：{ctx.get(\'period\')}")
+            st.caption(f"事件 ID：{t.get('event_id')} · 热榜日期：{ctx.get('period')}")
             if ctx.get("missing_dates") or ctx.get("unavailable"):
                 st.warning("历史覆盖不足或部分查询失败，不能将缺失当作零。")
             if ctx.get("trend"):
