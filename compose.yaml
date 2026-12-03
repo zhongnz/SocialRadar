@@ -1,0 +1,69 @@
+services:
+  trendradar-init:
+    image: alpine/git:latest
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        if [ ! -f /config/config.yaml ]; then
+          git clone --depth 1 https://github.com/sansan0/TrendRadar.git /tmp/upstream
+          cp -R /tmp/upstream/config/. /config/
+        fi
+    volumes:
+      - trend_config:/config
+  trendradar:
+    image: ${TRENDRADAR_IMAGE:-wantcat/trendradar:latest}
+    depends_on:
+      trendradar-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: Asia/Shanghai
+      RUN_MODE: cron
+      CRON_SCHEDULE: "*/30 * * * *"
+      IMMEDIATE_RUN: "true"
+      AI_ANALYSIS_ENABLED: "false"
+    volumes:
+      - trend_config:/app/config:ro
+      - trend_output:/app/output
+    restart: unless-stopped
+  trendradar-mcp:
+    image: ${TRENDRADAR_MCP_IMAGE:-wantcat/trendradar-mcp:latest}
+    depends_on:
+      trendradar-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: Asia/Shanghai
+      MCP_PORT: "3333"
+    volumes:
+      - trend_config:/app/config:ro
+      - trend_output:/app/output:ro
+    restart: unless-stopped
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      TRENDRADAR_MCP_URL: http://trendradar-mcp:3333/mcp
+      TIKHUB_API_KEY: ${TIKHUB_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - trendradar-mcp
+    restart: unless-stopped
+  scheduler:
+    profiles: ["scheduled"]
+    build: .
+    command: ["python","-m","xhscrawler.scheduler"]
+    environment:
+      TRENDRADAR_MCP_URL: http://trendradar-mcp:3333/mcp
+      TIKHUB_API_KEY: ${TIKHUB_API_KEY:-}
+      ENABLE_LIVE_SCHEDULE: ${ENABLE_LIVE_SCHEDULE:-false}
+      WEEKLY_MAX_CALLS: ${WEEKLY_MAX_CALLS:-40}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - trendradar-mcp
+volumes:
+  trend_config:
+  trend_output:

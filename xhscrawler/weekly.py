@@ -1,5 +1,7 @@
 """Small batch workflow and persistent, evidence-linked weekly reports."""
 import json
+import hashlib
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -8,30 +10,37 @@ from .analyst import analyse
 from .trends import parse_topics
 
 
-def weekly(provider, topics, db, report_dir, posts=5, comments=10, ai=None, origin="manual"):
+def weekly(provider, topics, db, report_dir, posts=5, comments=10, ai=None, origin="manual", contexts=None):
     topics = parse_topics("\n".join(topics))
     batch = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
              "source": provider.source, "topic_origin": origin, "topics": [], "calls": 0,
              "requested_topics": topics, "status": "running"}
+    contexts = contexts or {}
     for topic in topics:
+        event_id = hashlib.sha256(unicodedata.normalize("NFKC",topic).casefold().encode()).hexdigest()[:16]
+        context = contexts.get(topic, {})
+        meta = {"event_id":event_id,"context":context}
         if getattr(provider, "max_calls", None) is not None and provider.calls >= provider.max_calls:
-            batch["topics"].append({"keyword": topic, "status": "skipped_budget"})
+            batch["topics"].append({"keyword": topic, "status": "skipped_budget", **meta})
             continue
         before = provider.calls
         try:
             data = collect(provider, topic, db, posts, comments)
             batch["topics"].append({"keyword": topic, "status": data["run"]["status"],
                                     "run_id": data["run"]["id"], "calls": provider.calls-before,
-                                    **analyse(data, ai)})
+                                    **meta, **analyse(data, ai, context)})
         except Exception as exc:
             batch["topics"].append({"keyword": topic, "status": "failed", "error": type(exc).__name__,
-                                    "calls": provider.calls-before})
+                                    "calls": provider.calls-before, **meta})
     batch["calls"] = provider.calls
     batch["status"] = "completed" if all(t["status"] == "completed" and t.get("analysis_status") != "ai_failed"
                                          for t in batch["topics"]) else "partial"
     path = Path(report_dir)
     path.mkdir(parents=True, exist_ok=True)
-    (path / (batch["id"]+".json")).write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+    target = path / (batch["id"]+".json")
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(target)
     return batch
 
 
@@ -49,6 +58,12 @@ def markdown(batch):
         lines += ["**虚构演示：不是实际小红书数据。**"]
     for i,t in enumerate(batch["topics"],1):
         lines += ["", f"## {i}. {t['keyword']}", f"采集状态：{t['status']}"]
+        ctx = t.get("context", {})
+        if ctx.get("period"):
+            lines.append(f"热榜日期：{ctx['period']['start']} 至 {ctx['period']['end']}；缺失日期：{ctx.get('missing_dates', [])}")
+            lines.append("相关新闻标题（未经事实核验）：")
+            for n in ctx.get("related", []):
+                lines.append(f"- {n['title']} ({n.get('url') or '无链接'})")
         if "stats" not in t:
             continue
         s=t["stats"]

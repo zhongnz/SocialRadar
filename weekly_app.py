@@ -6,6 +6,8 @@ from xhscrawler.trends import DEMO_TOPICS, parse_topics, trendradar_topics
 from xhscrawler.weekly import weekly, history, markdown, analyse_saved
 from xhscrawler.analyst import openai_analysis, redact
 from xhscrawler.core import dataset
+from xhscrawler.discovery import discover, event_context, query
+from xhscrawler.workflow import execute
 
 st.set_page_config(page_title="Social Radar", layout="wide")
 st.title("Social Radar · 小红书每周热点")
@@ -15,11 +17,50 @@ mode = "live" if live else "demo"
 db, folder = f"data/{mode}.sqlite", f"data/reports/{mode}"
 if not live:
     st.warning("离线演示全部为虚构数据，不是实际舆情。")
+page = st.sidebar.radio("导航", ["工作台 / 报告","今日热点","本周热点","系统设置"])
+if page == "系统设置":
+    st.write("TrendRadar MCP", os.getenv("TRENDRADAR_MCP_URL","http://127.0.0.1:3333/mcp"))
+    st.write("TikHub Key", "已配置" if os.getenv("TIKHUB_API_KEY") else "未配置")
+    st.write("OpenAI Key", "已配置" if os.getenv("OPENAI_API_KEY") else "未配置")
+    st.write("模型", os.getenv("OPENAI_MODEL") or "未配置")
+    st.caption("密钥使用本地环境变量或 .env；计划任务默认关闭。")
+    if st.button("检查 TrendRadar 连接"):
+        try:
+            st.write("连接正常" if query([("status","get_system_status",{})])["status"].get("success") else "数据不可用")
+        except Exception:
+            st.error("连接失败")
+    st.stop()
+if page in ("今日热点","本周热点"):
+    st.subheader(page)
+    if st.button("刷新热点"):
+        try:
+            with st.spinner("查询 TrendRadar"):
+                st.session_state["discovery_"+page]=discover(1 if page=="今日热点" else 7)
+        except Exception:
+            st.error("TrendRadar 不可用；检查服务和数据积累。")
+    current=st.session_state.get("discovery_"+page)
+    if current:
+        st.caption(f"日期范围：{current['period']}；缺失日期：{current['missing_dates']}")
+        if current["unavailable"]:
+            st.warning("部分工具或日期不可用")
+        if page=="今日热点":
+            st.dataframe(current["daily_keywords"])
+            st.dataframe(current["latest"])
+        st.subheader("聚合事件候选")
+        st.dataframe(current["candidates"])
+        if current["summary"]:
+            st.markdown(current["summary"])
+        if current["candidates"] and st.button("将前3个候选加入工作台"):
+            st.session_state["topics"]="\n".join(c["keyword"] for c in current["candidates"][:3])
+            st.session_state["discovery"]=current
+            st.success("已加入；请在左侧切换至工作台。")
+    st.stop()
 if st.button("从本地 TrendRadar 读取近7天热点"):
     try:
         with st.spinner("读取已有热榜…"):
-            found = trendradar_topics()
+            found = discover()
         st.session_state["trend_result"] = found
+        st.session_state["discovery"] = found
     except Exception:
         st.error("TrendRadar MCP 不可用，请检查本地 3333 端口、历史数据及 mcp 依赖。")
 found = st.session_state.get("trend_result")
@@ -27,7 +68,7 @@ if found:
     st.caption(f"可用日期 {found['days_available']}/{found['days_requested']}；按标题出现天数排序，非全网热度。")
     if found["missing_dates"]:
         st.write("缺少数据日期：", found["missing_dates"])
-    st.dataframe(found["topics"])
+    st.dataframe(found["candidates"])
     if st.button("使用前3个候选"):
         st.session_state["topics"] = "\n".join(x["keyword"] for x in found["topics"][:3])
         st.session_state["trend_import"] = st.session_state["topics"]
@@ -46,8 +87,8 @@ if submit:
             raise ValueError("真实模式需要授权及 TIKHUB_API_KEY")
         origin = "trendradar_candidates" if raw == st.session_state.get("trend_import") else "manual"
         with st.spinner("采集和生成报告…"):
-            weekly(TikHub(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
-                   topics, db, folder, int(posts), int(comments), None, origin)
+            execute(TikHub(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
+                    topics, posts=int(posts), comments=int(comments), discovery=st.session_state.get("discovery") if live else None)
     except ValueError as exc:
         st.error(str(exc))
 paths = history(folder)
@@ -68,6 +109,16 @@ for t in batch["topics"]:
         if "stats" not in t:
             continue
         st.write(t["stats"])
+        ctx=t.get("context",{})
+        if ctx:
+            st.caption(f"事件 ID：{t.get(\'event_id\')} · 热榜日期：{ctx.get(\'period\')}")
+            if ctx.get("missing_dates") or ctx.get("unavailable"):
+                st.warning("历史覆盖不足或部分查询失败，不能将缺失当作零。")
+            if ctx.get("trend"):
+                st.line_chart(ctx["trend"],x="date",y="count")
+            if ctx.get("related"):
+                st.caption("相关热榜标题（未经事实核验）")
+                st.dataframe(ctx["related"])
         st.caption("分析状态："+t["analysis_status"])
         for insight in t["insights"]:
             st.write(insight["category"]+"："+insight["claim"])

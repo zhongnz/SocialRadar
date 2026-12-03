@@ -46,3 +46,20 @@ The provider requests notes from the past week; comments can be older. The datas
 See [product scope](docs/PRODUCT.md) and [collector scope](docs/MVP.md). Live TikHub response mappings, TrendRadar MCP connection and OpenAI integration still require real end-to-end smoke tests; mocked tests are not proof of availability.
 
 Provider docs: [search](https://docs.tikhub.io/420136398e0), [detail](https://docs.tikhub.io/420136391e0), [comments](https://docs.tikhub.io/420136394e0). [TrendRadar MCP](https://trendradar.sandev.cc/zh/docs/mcp/).
+
+## Integrated Docker deployment (v0.3)
+
+```sh
+cp .env.example .env
+docker compose up -d --build
+```
+
+Open http://127.0.0.1:8501. First start initializes upstream TrendRadar config and fetches current data; historical coverage accumulates over time. Only the dashboard is exposed on host loopback. The default application mode is demo. Configure real API keys and review data rights before enabling live collection. No paid social calls at startup. Upstream images and configuration currently use latest; validate compatibility before production.
+
+Automatic candidate selection (local or via `docker compose exec app`):
+
+```sh
+python -m xhscrawler.workflow
+```
+
+Live: `python -m xhscrawler.workflow --live --authorised --limit 3 --max-calls 40`. The optional scheduler uses `ENABLE_LIVE_SCHEDULE=true` in .env and `docker compose --profile scheduled up -d --build`; it runs Monday from 09:00 China time, once per week, and only generates local evidence reports. External AI still requires review in the dashboard. To disable: `docker compose stop scheduler`. See [architecture](docs/ARCHITECTURE.md).

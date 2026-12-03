@@ -1,6 +1,7 @@
 """Read existing TrendRadar data; no scraping or triggering upstream jobs."""
 import asyncio
 import json
+import os
 from collections import Counter
 from datetime import date, timedelta
 
@@ -33,7 +34,7 @@ async def _load(days, limit, end):
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
     rows, missing = [], []
-    async with streamablehttp_client(URL) as (read, write, _):
+    async with streamablehttp_client(os.getenv('TRENDRADAR_MCP_URL', URL)) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()
             for offset in range(days):

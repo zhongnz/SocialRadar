@@ -8,3 +8,5 @@ data/
 *.sqlite-wal
 *.sqlite-shm
 .pytest_cache/
+
+!.env.example
