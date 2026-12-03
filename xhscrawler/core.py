@@ -55,9 +55,11 @@ def collect(provider, keyword, db_path, posts=5, comments=10):
                     hits.append(note)
             except ProviderError as exc:
                 status, error = "partial", str(exc)
-            for note in hits:
+            finally:
                 with db:
-                    save_note(db, rid, note)
+                    for note in hits:
+                        save_note(db, rid, note)
+            for note in hits:
                 detail = provider.detail(note["note_id"])
                 note.update({k: v for k, v in detail.items() if v is not None})
                 with db:
@@ -89,7 +91,12 @@ def save_note(db, rid, note):
 
 
 def dataset(path, run_id=None):
-    with closing(connect(path)) as db:
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError("No matching collection run")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         if run_id is None:
             row = db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         else:

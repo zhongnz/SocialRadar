@@ -1,12 +1,15 @@
 """Small batch workflow and persistent, evidence-linked weekly reports."""
 import json
 import hashlib
+import sqlite3
 import unicodedata
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
-from .core import collect
-from .analyst import analyse
+from .core import collect, dataset
+from .analyst import analyse, validate_insights
+from .provider import Douyin, LIVE_PROVIDERS, TikHub
 from .trends import parse_topics
 
 
@@ -16,6 +19,7 @@ def weekly(provider, topics, db, report_dir, posts=5, comments=10, ai=None, orig
              "source": provider.source, "topic_origin": origin, "topics": [], "calls": 0,
              "requested_topics": topics, "status": "running"}
     contexts = contexts or {}
+    initial_calls = provider.calls
     for topic in topics:
         event_id = hashlib.sha256(unicodedata.normalize("NFKC",topic).casefold().encode()).hexdigest()[:16]
         context = contexts.get(topic, {})
@@ -26,38 +30,64 @@ def weekly(provider, topics, db, report_dir, posts=5, comments=10, ai=None, orig
         before = provider.calls
         try:
             data = collect(provider, topic, db, posts, comments)
-            batch["topics"].append({"keyword": topic, "status": data["run"]["status"],
-                                    "run_id": data["run"]["id"], "calls": provider.calls-before,
+            run = data["run"]
+            batch["topics"].append({"keyword": topic, "status": run["status"], "error": run["error"],
+                                    "run_id": run["id"], "run_started_at": run["started_at"], "calls": run["calls"],
                                     **meta, **analyse(data, ai, context)})
         except Exception as exc:
             batch["topics"].append({"keyword": topic, "status": "failed", "error": type(exc).__name__,
                                     "calls": provider.calls-before, **meta})
-    batch["calls"] = provider.calls
+    batch["calls"] = provider.calls - initial_calls
     batch["status"] = "completed" if all(t["status"] == "completed" and t.get("analysis_status") != "ai_failed"
                                          for t in batch["topics"]) else "partial"
     path = Path(report_dir)
     path.mkdir(parents=True, exist_ok=True)
-    target = path / (batch["id"]+".json")
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    save_report(path / (batch["id"]+".json"), batch)
     return batch
+
+
+def save_report(path, batch):
+    temporary = path.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def history(directory):
     return sorted(Path(directory).glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+def report_dataset(db, batch, topic):
+    if "run_id" not in topic or "run_started_at" not in topic:
+        return None
+    try:
+        data = dataset(db, topic["run_id"])
+    except (ValueError, sqlite3.Error):
+        return None
+    run = data["run"]
+    if (run["started_at"], run["keyword"], run["source"]) == (
+        topic["run_started_at"], topic["keyword"], batch["source"]
+    ):
+        return data
+    return None
+
+
 def markdown(batch):
-    lines = ["# 小红书每周热点与舆情简报", "",
+    platform = {Douyin.source: "抖音", TikHub.source: "小红书"}.get(batch["source"], "")
+    post_label = "笔记" if batch["source"] == TikHub.source else "作品"
+    lines = [f"# {platform}每周热点与舆情简报", "",
              f"生成时间：{batch['created_at']} | 来源：{batch['source']} | 状态：{batch['status']}",
              f"主题来源：{batch['topic_origin']} | API 请求：{batch['calls']}", "",
-             "范围：采集时请求最近一周笔记；评论可能早于该区间。非随机样本，不代表全体用户。",
+             f"范围：采集时请求最近一周{post_label}；评论可能早于该区间。非随机样本，不代表全体用户。",
              "AI 草稿仅供核查，引用 ID 有效不等于事实已验证。"]
     if batch["source"] == "synthetic_demo":
-        lines += ["**虚构演示：不是实际小红书数据。**"]
+        lines += ["**当前报告使用虚构演示数据。**"]
     for i,t in enumerate(batch["topics"],1):
         lines += ["", f"## {i}. {t['keyword']}", f"采集状态：{t['status']}"]
+        if t.get("error"):
+            lines.append(f"采集错误：{t['error']}")
         ctx = t.get("context", {})
         if ctx.get("period"):
             lines.append(f"热榜日期：{ctx['period']['start']} 至 {ctx['period']['end']}；缺失日期：{ctx.get('missing_dates', [])}")
@@ -67,7 +97,7 @@ def markdown(batch):
         if "stats" not in t:
             continue
         s=t["stats"]
-        lines += [f"样本笔记 {s['notes']} 篇，评论 {s['comments']} 条；分析状态：{t['analysis_status']}。"]
+        lines += [f"样本{post_label} {s['notes']} 条，评论 {s['comments']} 条；分析状态：{t['analysis_status']}。"]
         for insight in t["insights"]:
             lines.append(f"- {insight['category']}：{insight['claim']} [{', '.join(insight['evidence_ids'])}]")
         if t["insights"]:
@@ -79,12 +109,27 @@ def markdown(batch):
                     lines.append(f"- {e['id']}：{e['text'].replace(chr(10), ' ')}")
     return "\n".join(lines)+"\n"
 
+class AnalysisInProgress(RuntimeError):
+    pass
+
+
 def analyse_saved(path, ai):
-    """Analyse exactly the saved evidence reviewed by the operator; no new collection."""
-    from .analyst import validate_insights
-    path = Path(path)
+    """Serialize submissions for the same report across sessions and processes."""
+    path = Path(path).resolve()
+    # SQLite releases the lock on exit, including when the submitting process dies.
+    with closing(sqlite3.connect(path.with_suffix(".analysis.sqlite"), timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            if str(exc) != "database is locked":
+                raise
+            raise AnalysisInProgress("Report analysis is already running") from None
+        return _analyse_saved(path, ai)
+
+
+def _analyse_saved(path, ai):
     batch = json.loads(path.read_text(encoding="utf-8"))
-    if batch["source"] != "tikhub":
+    if batch["source"] not in {provider.source for provider in LIVE_PROVIDERS.values()}:
         raise ValueError("AI analysis is for reviewed live evidence only")
     for topic in batch["topics"]:
         evidence = topic.get("evidence", [])
@@ -97,7 +142,5 @@ def analyse_saved(path, ai):
             topic["analysis_status"] = "ai_failed"
     batch["status"] = "completed" if all(t["status"] == "completed" and t.get("analysis_status") != "ai_failed"
                                          for t in batch["topics"]) else "partial"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    save_report(path, batch)
     return batch

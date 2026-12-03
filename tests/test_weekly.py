@@ -1,8 +1,12 @@
 import unittest
 import tempfile
+import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from xhscrawler.core import collect
 from xhscrawler.provider import Demo, TikHub
-from xhscrawler.weekly import weekly, history, markdown
+from xhscrawler.weekly import AnalysisInProgress, analyse_saved, history, markdown, report_dataset, weekly
 from xhscrawler.trends import parse_topics, rank_titles
 from xhscrawler.analyst import validate_insights, analyse, evidence_for
 
@@ -41,6 +45,50 @@ class WeeklyTests(unittest.TestCase):
         def fake(k,e):
             raise RuntimeError("test")
         self.assertEqual(analyse(data,fake)["analysis_status"],"ai_failed")
+
+    def test_report_rejects_missing_or_reused_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            db = root / "demo.sqlite"
+            batch = weekly(Demo(), ["A"], db, root / "reports")
+            topic = batch["topics"][0]
+            self.assertEqual(report_dataset(db, batch, topic)["run"]["keyword"], "A")
+            db.unlink()
+            self.assertIsNone(report_dataset(db, batch, topic))
+            self.assertFalse(db.exists())
+            replacement = collect(Demo(), "A", db, 1)
+            self.assertEqual(replacement["run"]["id"], topic["run_id"])
+            self.assertIsNone(report_dataset(db, batch, topic))
+            topic.pop("run_started_at")
+            self.assertIsNone(report_dataset(db, batch, topic))
+            self.assertTrue(topic["evidence"])
+
+    def test_analysis_serializes_submissions_for_each_report(self):
+        entered, release = Event(), Event()
+        calls = []
+
+        def ai(keyword, evidence):
+            calls.append(keyword)
+            entered.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("Test did not release the first submission")
+            return []
+
+        with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor() as executor:
+            path = Path(d) / "report.json"
+            path.write_text(json.dumps({"source": "tikhub", "topics": [{
+                "keyword": "A", "evidence": [{"id": "N1"}], "status": "completed"
+            }]}))
+            result = executor.submit(analyse_saved, path, ai)
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                with self.assertRaises(AnalysisInProgress):
+                    analyse_saved(path, ai)
+            finally:
+                release.set()
+            self.assertEqual(result.result(timeout=5)["topics"][0]["analysis_status"], "ai_draft")
+            analyse_saved(path, ai)
+            self.assertEqual(calls, ["A"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 # xhsCrawler / Social Radar
 
-A local Xiaohongshu weekly topic research MVP. Python 3.10+, SQLite, Streamlit. Reuses TrendRadar for discovery, TikHub for data and optional OpenAI for evidence-linked analysis.
+A local weekly topic research tool for Douyin and Xiaohongshu. Python 3.10+, SQLite, Streamlit. Uses TrendRadar for discovery, TikHub for data and optional OpenAI for evidence-linked analysis.
 
 ## Quick start
 
@@ -15,7 +15,7 @@ Choose offline demo, enter topics, generate a weekly report and download it. All
 
 ## Live use
 
-After verifying collection, storage, analysis and onward processing rights, set local environment variables (PowerShell syntax):
+After verifying collection, storage, analysis and onward processing rights, copy `.env.example` to `.env` and fill in the keys, or set environment variables (PowerShell syntax):
 
 ```powershell
 $env:TIKHUB_API_KEY = "your-key"
@@ -24,6 +24,8 @@ $env:OPENAI_MODEL = "your-supported-model"
 ```
 
 OpenAI variables are optional; select a model supporting Chat Completions JSON mode. Both providers may charge. Select live mode, confirm authorisation, set a shared request ceiling then review the proposed external AI payload in the saved report before opting into AI analysis. Automated redaction is incomplete. Keep reports private.
+
+Choose **抖音实时采集** for Douyin. Douyin reports and SQLite data live under `data/reports/douyin` and `data/douyin.sqlite`. Existing Xiaohongshu reports remain available under **小红书实时采集**. The CLI and optional scheduler default to Douyin. Both CLI entry points accept `--platform xiaohongshu` for Xiaohongshu.
 
 TrendRadar is optional: run the existing TrendRadar project and its MCP service at `http://127.0.0.1:3333/mcp`. After it has collected data, use the dashboard's import button to get up to ten aggregate candidate titles from available dates in the last seven days. Review and edit them before collection. This uses TrendRadar aggregation, not a comprehensive trend ranking.
 
@@ -41,11 +43,11 @@ Live CLI (requires authorisation and TIKHUB_API_KEY):
 python -m xhscrawler collect "AI智能眼镜" --live --authorised --posts 5 --comments 10 --max-calls 15
 ```
 
-The provider requests notes from the past week; comments can be older. The dataset is a bounded sample, not representative of all users. API calls are sequential, capped, without automatic paid retries. Do not publish collected data or credentials. Enforce applicable retention and deletion requirements; local data is gitignored. The dashboard binds to localhost.
+Both providers request posts from the past week. Comments can be older. The dataset is a bounded sample, not representative of all users. API calls are sequential, capped, without automatic paid retries. Do not publish collected data or credentials. Enforce applicable retention and deletion requirements; local data is gitignored. The dashboard binds to localhost.
 
 See [product scope](docs/PRODUCT.md) and [collector scope](docs/MVP.md). Live TikHub response mappings, TrendRadar MCP connection and OpenAI integration still require real end-to-end smoke tests; mocked tests are not proof of availability.
 
-Provider docs: [search](https://docs.tikhub.io/420136398e0), [detail](https://docs.tikhub.io/420136391e0), [comments](https://docs.tikhub.io/420136394e0). [TrendRadar MCP](https://trendradar.sandev.cc/zh/docs/mcp/).
+Douyin uses [video search](https://docs.tikhub.io/370212780e0) and [comments](https://docs.tikhub.io/186826225e0). Xiaohongshu uses [search](https://docs.tikhub.io/420136398e0), [detail](https://docs.tikhub.io/420136391e0), and [comments](https://docs.tikhub.io/420136394e0). [TrendRadar MCP](https://trendradar.sandev.cc/zh/docs/mcp/).
 
 ## Integrated Docker deployment (v0.3)
 

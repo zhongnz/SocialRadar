@@ -1,19 +1,22 @@
 import json
 import os
 import streamlit as st
-from xhscrawler.provider import Demo, TikHub
+from dotenv import load_dotenv
+from xhscrawler.provider import Demo, Douyin, TikHub
 from xhscrawler.trends import DEMO_TOPICS, parse_topics
-from xhscrawler.weekly import history, markdown, analyse_saved
+from xhscrawler.weekly import AnalysisInProgress, analyse_saved, history, markdown, report_dataset
 from xhscrawler.analyst import openai_analysis, redact
-from xhscrawler.core import dataset
 from xhscrawler.discovery import discover, query
 from xhscrawler.workflow import execute
 
+load_dotenv(".env", interpolate=False)
 st.set_page_config(page_title="Social Radar", layout="wide")
-st.title("Social Radar · 小红书每周热点")
-st.caption("热点 → 笔记与评论 → 证据 → 周报")
-live = st.radio("模式", ["离线演示", "真实采集"], horizontal=True) == "真实采集"
-mode = "live" if live else "demo"
+st.title("Social Radar · 每周热点")
+providers = {"离线演示": Demo, "抖音实时采集": Douyin, "小红书实时采集": TikHub}
+provider_type = providers[st.radio("模式", list(providers), horizontal=True)]
+live = provider_type is not Demo
+mode = provider_type.storage_mode
+post_label = "笔记" if provider_type is TikHub else "作品"
 db, folder = f"data/{mode}.sqlite", f"data/reports/{mode}"
 if not live:
     st.warning("离线社媒数据为虚构演示；若查询 TrendRadar，热榜为独立真实来源，不会混入演示报告。")
@@ -78,7 +81,7 @@ if "topics" not in st.session_state:
 with st.form("weekly"):
     raw = st.text_area("本周主题（每行一个，可编辑）", key="topics")
     a,b,c = st.columns(3)
-    posts = a.number_input("每话题最多笔记", 1, 30, 5)
+    posts = a.number_input(f"每话题最多{post_label}", 1, 30, 5)
     comments = b.number_input("每篇最多评论", 0, 50, 10)
     budget = c.number_input("整批 API 请求上限", 1, 100, 40)
     consent = st.checkbox("确认采集、保存权限及付费请求") if live else False
@@ -89,7 +92,7 @@ if submit:
         if live and (not consent or not os.getenv("TIKHUB_API_KEY")):
             raise ValueError("真实模式需要授权及 TIKHUB_API_KEY")
         with st.spinner("采集和生成报告…"):
-            execute(TikHub(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
+            execute(provider_type(os.environ["TIKHUB_API_KEY"], int(budget)) if live else Demo(),
                     topics, posts=int(posts), comments=int(comments), discovery=st.session_state.get("discovery") if live else None)
     except ValueError as exc:
         st.error(str(exc))
@@ -101,13 +104,15 @@ selected = st.selectbox("历史报告", paths, format_func=lambda p: p.stem)
 batch = json.loads(selected.read_text(encoding="utf-8"))
 a,b,c = st.columns(3)
 a.metric("主题",len(batch["topics"]))
-b.metric("笔记",sum(t.get("stats",{}).get("notes",0) for t in batch["topics"]))
+b.metric(post_label,sum(t.get("stats",{}).get("notes",0) for t in batch["topics"]))
 c.metric("评论",sum(t.get("stats",{}).get("comments",0) for t in batch["topics"]))
 st.caption(f"数据来源：{batch['source']} · 状态：{batch['status']} · 生成时间：{batch['created_at']}")
 if batch["status"] != "completed":
     st.warning("部分任务或分析未完成，请核查状态。")
 for t in batch["topics"]:
     with st.expander(t["keyword"]+" · "+t["status"], expanded=True):
+        if t.get("error"):
+            st.warning(t["error"])
         if "stats" not in t:
             continue
         st.write(t["stats"])
@@ -127,9 +132,12 @@ for t in batch["topics"]:
             st.caption("证据："+", ".join(insight["evidence_ids"]))
         st.dataframe(t["evidence"])
         if "run_id" in t:
-            data = dataset(db,t["run_id"])
-            st.dataframe(data["notes"])
-            st.dataframe(data["comments"])
+            data = report_dataset(db, batch, t)
+            if data is None:
+                st.info("原始采集记录无法核验，仍可查看报告中保存的证据。")
+            else:
+                st.dataframe(data["notes"])
+                st.dataframe(data["comments"])
 if live:
     with st.expander("可选：审核后生成 AI 分析"):
         st.warning("以下为拟发送至 OpenAI 的全部文本。自动脱敏不完整；发现个人信息或不允许外传的内容时不要提交。")
@@ -142,9 +150,13 @@ if live:
             if not os.getenv("OPENAI_API_KEY") or not os.getenv("OPENAI_MODEL"):
                 st.error("需要 OPENAI_API_KEY 和 OPENAI_MODEL")
             else:
-                with st.spinner("生成证据关联分析…"):
-                    analyse_saved(selected, lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"]))
-                st.rerun()
+                try:
+                    with st.spinner("生成证据关联分析…"):
+                        analyse_saved(selected, lambda k,e: openai_analysis(k,e,os.environ["OPENAI_API_KEY"],os.environ["OPENAI_MODEL"]))
+                except AnalysisInProgress:
+                    st.info("此报告正在另一个会话中分析。")
+                else:
+                    st.rerun()
 st.caption("非随机样本。AI 草稿及原始文本需人工核查；报告可能含个人信息，勿直接公开。")
 st.download_button("下载周报 Markdown", markdown(batch), "weekly-report.md")
 st.download_button("下载证据 JSON（私用）", json.dumps(batch,ensure_ascii=False,indent=2), "weekly-report.json")

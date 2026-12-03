@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from .provider import TikHub
+from .provider import Douyin
 from .workflow import execute
 
 
@@ -27,7 +27,7 @@ def tick(now, root, key, budget):
         return
     status="failed"
     try:
-        result=execute(TikHub(key,budget),data_dir=root)
+        result=execute(Douyin(key,budget),data_dir=root)
         status=result["status"]
     except Exception as exc:
         print("Weekly workflow failed:",type(exc).__name__,flush=True)

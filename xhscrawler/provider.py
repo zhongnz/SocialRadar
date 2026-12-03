@@ -103,6 +103,9 @@ def comment_record(obj, note_id):
 
 class TikHub:
     source = "tikhub"
+    storage_mode = "live"
+    base_url = BASE
+    post_endpoints = ()
 
     def __init__(self, key, max_calls=20, delay=0.5, transport=None):
         if not key or max_calls < 1 or delay < 0:
@@ -112,14 +115,35 @@ class TikHub:
         self.transport = transport or self._http
 
     def _http(self, endpoint, params):
-        req = Request(BASE + endpoint + "?" + urlencode(params),
-                      headers={"Authorization": "Bearer " + self.key, "Accept": "application/json",
-                               "User-Agent": "xhsCrawler/0.1"})
+        url = self.base_url + endpoint
+        headers = {"Authorization": "Bearer " + self.key, "Accept": "application/json",
+                   "User-Agent": "xhsCrawler/0.1"}
+        body = None
+        if endpoint in self.post_endpoints:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(params).encode()
+        else:
+            url += "?" + urlencode(params)
+        req = Request(url, data=body, headers=headers)
         try:
             with urlopen(req, timeout=30) as response:
                 return json.load(response)
         except HTTPError as exc:
-            raise ProviderError(f"HTTP {exc.code}; no automatic retry") from None
+            request_id = None
+            with exc:
+                try:
+                    payload = json.loads(exc.read(16384))
+                    if isinstance(payload, dict):
+                        detail = payload.get("detail")
+                        request_id = (detail if isinstance(detail, dict) else payload).get("request_id")
+                except (OSError, ValueError):
+                    pass
+            reference = ""
+            if isinstance(request_id, str) and re.fullmatch(
+                r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", request_id
+            ):
+                reference = f" (request {request_id})"
+            raise ProviderError(f"TikHub {endpoint}: HTTP {exc.code}{reference}") from None
         except (URLError, TimeoutError, ValueError):
             raise ProviderError("Network or invalid JSON response; no automatic retry") from None
 
@@ -151,7 +175,8 @@ class TikHub:
                         return
             if data.get("has_more") is False:
                 return
-            session = {k: data[k] for k in ("search_id", "search_session_id") if data.get(k)}
+            if page == 1:
+                session = {k: data[k] for k in ("search_id", "search_session_id") if data.get(k)}
             if len(session) != 2:
                 raise ProviderError("Search continuation IDs missing; sample may be incomplete")
         raise ProviderError("Search page cap reached")
@@ -196,6 +221,7 @@ class TikHub:
 
 class Demo:
     source = "synthetic_demo"
+    storage_mode = "demo"
     calls = 0
 
     def search(self, keyword, limit):
@@ -211,3 +237,101 @@ class Demo:
         for i, text in enumerate(["[演示] 想了解实际体验", "[演示] 价格是考虑因素", "[演示] 希望有更多测评"][:limit]):
             yield dict(comment_id=f"{nid}-{i}", note_id=nid, text=text, likes=i,
                        published_at=datetime.now(timezone.utc).isoformat())
+
+
+class Douyin(TikHub):
+    source = "tikhub_douyin"
+    storage_mode = "douyin"
+    base_url = "https://api.tikhub.io/api/v1/douyin/"
+    search_endpoint = "search/fetch_video_search_v2"
+    post_endpoints = (search_endpoint,)
+
+    def get(self, endpoint, params):
+        data = super().get(endpoint, params)
+        if data.get("status_code") not in (None, 0):
+            raise ProviderError(f"TikHub {endpoint}: Douyin returned an upstream error")
+        return data
+
+    def search(self, keyword, limit):
+        cursor, search_id, backtrace = 0, "", ""
+        seen, states = set(), set()
+        for _ in range(10):
+            state = (cursor, search_id)
+            if state in states:
+                raise ProviderError("Repeated Douyin search cursor")
+            states.add(state)
+            data = self.get(self.search_endpoint, {
+                "keyword": keyword, "cursor": cursor, "search_id": search_id,
+                "backtrace": backtrace, "sort_type": "2", "publish_time": "7",
+                "filter_duration": "0", "content_type": "1",
+            })
+            config = data.get("business_config")
+            if not isinstance(config, dict):
+                raise ProviderError("Douyin search pagination data missing")
+            if data.get("business_data") is None and config.get("has_more") in (False, 0):
+                return
+            for row in records(data, "business_data"):
+                card = row.get("data")
+                video = card.get("aweme_info") if isinstance(card, dict) else None
+                if not isinstance(video, dict):
+                    continue
+                nid = video.get("aweme_id")
+                if not isinstance(nid, str) or not re.fullmatch(r"[0-9]{1,24}", nid):
+                    raise ProviderError("Missing or invalid Douyin video ID")
+                if nid in seen:
+                    continue
+                seen.add(nid)
+                stats = video.get("statistics")
+                if not isinstance(stats, dict):
+                    stats = {}
+                yield dict(note_id=nid, title=video.get("item_title") or None,
+                           text=video.get("desc"), published_at=timestamp(video.get("create_time")),
+                           likes=count(stats.get("digg_count")), collects=count(stats.get("collect_count")),
+                           comments_count=count(stats.get("comment_count")),
+                           url=f"https://www.douyin.com/video/{nid}")
+                if len(seen) >= limit:
+                    return
+            if config.get("has_more") in (False, 0):
+                return
+            continuation = config.get("next_page")
+            if not isinstance(continuation, dict):
+                raise ProviderError("Douyin search continuation missing")
+            cursor, search_id = continuation.get("cursor"), continuation.get("search_id")
+            if not isinstance(cursor, int) or not isinstance(search_id, str) or not search_id:
+                raise ProviderError("Douyin search continuation missing")
+            backtrace = config.get("backtrace") or ""
+        raise ProviderError("Douyin search page cap reached")
+
+    def detail(self, nid):
+        # Search already returns the description, date and interaction counts.
+        return {}
+
+    def comments(self, nid, limit):
+        cursor = 0
+        seen, cursors = set(), set()
+        for _ in range(10):
+            if cursor in cursors:
+                raise ProviderError("Repeated Douyin comment cursor")
+            cursors.add(cursor)
+            data = self.get("app/v3/fetch_video_comments", {"aweme_id": nid, "cursor": cursor})
+            if data.get("comments") is None and data.get("has_more") in (False, 0):
+                return
+            for row in records(data, "comments"):
+                comment = comment_record({"id": row.get("cid"), "text": row.get("text"),
+                                          "like_count": row.get("digg_count"),
+                                          "create_time": row.get("create_time")}, nid)
+                if comment["comment_id"] in seen:
+                    continue
+                seen.add(comment["comment_id"])
+                yield comment
+                if len(seen) >= limit:
+                    return
+            if data.get("has_more") in (False, 0):
+                return
+            cursor = data.get("cursor")
+            if not isinstance(cursor, int):
+                raise ProviderError("Douyin comment continuation missing")
+        raise ProviderError("Douyin comment page cap reached")
+
+
+LIVE_PROVIDERS = {"douyin": Douyin, "xiaohongshu": TikHub}
