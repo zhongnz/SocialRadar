@@ -76,7 +76,7 @@ def fetch_boards(provider,domain):
         try:
             items=board_rows(provider.get(endpoint,params))
             result["boards"].append({"name":label,"count":len(items),"calls":provider.calls-before})
-            for item in items[:20]:
+            for item in items[:max(1,24//len(preset(domain)["boards"]))]:
                 result["candidates"].append({**item,"board":label,"candidate_source":"tikhub_board"})
         except ProviderError as exc:
             result["unavailable"].append(label+": "+str(exc))
@@ -112,6 +112,8 @@ def domain_discovery(domain,days=7,provider=None,client=None,data_dir=None):
     trend=[{**c,"candidate_source":"trendradar"} for c in found["candidates"]]
     # Reserve room for both sources rather than letting a single board crowd out all others.
     found["candidates"]=merge_candidates(boards["candidates"][:24],trend[:16])
+    found["daily_keywords"]=[]  # upstream keyword tool is not platform-scoped
+    found["summary"]=""  # upstream summary tool is not platform-scoped
     found["domain"]=domain
     found["boards"]=boards["boards"]
     found["unavailable"]+=boards["unavailable"]

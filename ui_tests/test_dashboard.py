@@ -22,6 +22,20 @@ class DashboardTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_domain_report(self):
+        previous=Path.cwd()
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                os.chdir(d)
+                app=AppTest.from_file(str(APP)).run(timeout=30)
+                app.sidebar.selectbox[0].select("memes").run(timeout=30)
+                self.assertFalse(app.exception)
+                next(b for b in app.button if b.label=="生成周报").click().run(timeout=30)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(list(Path("data/reports/demo/memes").glob("*.json"))),1)
+            finally:
+                os.chdir(previous)
+
     def test_trend_import(self):
         fixture={"period":{"start":"2026-01-01","end":"2026-01-07"},"missing_dates":[],
                  "latest":[],"daily_keywords":[],"candidates":[{"keyword":"事件A"}],

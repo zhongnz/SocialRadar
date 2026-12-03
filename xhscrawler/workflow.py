@@ -41,7 +41,7 @@ def execute(provider, topics=None, days=7, limit=3, posts=5, comments=10,
                 raise ValueError("No eligible candidates; no deep collection started (board discovery may have incurred charges)")
             origin="trendradar_aggregate" if domain=="general" else "vertical_board"
         if discovery is not None and origin=="manual":
-            candidates={c["keyword"] for c in discovery.get("candidates",[])}
+            candidates={c["keyword"] for c in discovery.get("candidates",[])} | {g["keyword"] for g in discovery.get("classified",[])}
             if any(t in candidates for t in topics):
                 origin="trendradar_reviewed_candidates"
         dates=(discovery or {}).get("period") or period(days)
@@ -54,6 +54,13 @@ def execute(provider, topics=None, days=7, limit=3, posts=5, comments=10,
                 contexts[topic]=context_loader(topic,dates,missing)
             except Exception:
                 contexts[topic]={"period":dates,"missing_dates":missing,"related":[],"trend":[],"unavailable":["context"]}
+            if domain!="general":
+                titles={topic}
+                for group in discovery.get("classified",[]):
+                    if group["keyword"]==topic:
+                        titles.update(group["titles"])
+                contexts[topic]["discovery_signals"]=[c for c in discovery.get("candidates",[]) if c["keyword"] in titles]
+                contexts[topic]["observed_at"]=discovery.get("observed_at")
     return weekly(provider,parse_topics("\n".join(topics)),root/(mode+".sqlite"),
                   root/"reports"/mode if domain=="general" else root/"reports"/mode/domain,
                   posts,comments,origin=origin,contexts=contexts,domain=domain,discovery_calls=discovery_calls)

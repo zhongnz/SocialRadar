@@ -9,6 +9,7 @@ from xhscrawler.analyst import openai_analysis, redact
 from xhscrawler.discovery import discover, query
 from xhscrawler.workflow import execute
 from xhscrawler.domains import DOMAINS, preset, domain_discovery
+from xhscrawler.classify import classify, payload
 
 load_dotenv(".env", interpolate=False)
 st.set_page_config(page_title="Social Radar", layout="wide")
@@ -81,6 +82,23 @@ if page in ("今日热点","本周热点"):
         st.dataframe(current["candidates"])
         if current["summary"] and domain=="general":
             st.markdown(current["summary"])
+        if domain!="general" and live and current["candidates"]:
+            with st.expander("可选：AI 筛选及归并候选"):
+                st.caption("以下是将发送至 OpenAI 的全部候选文本。脱敏不完整，需确认数据权限。")
+                st.dataframe(payload(current))
+                consent_classify=st.checkbox("确认候选外传与模型费用",key="classify_consent_"+page)
+                if st.button("AI 筛选候选",disabled=not consent_classify):
+                    try:
+                        groups=classify(current,domain,os.getenv("OPENAI_API_KEY"),os.getenv("OPENAI_MODEL"))
+                        current["classified"]=groups
+                    except Exception:
+                        st.error("AI 筛选失败；可以手动选题。")
+                if "classified" in current:
+                    st.dataframe(current["classified"])
+                    if current["classified"] and st.button("将 AI 前3组加入工作台"):
+                        st.session_state["pending_topics"]="\n".join(g["keyword"] for g in current["classified"][:3])
+                        st.session_state["discovery"]=current
+                        st.success("已加入，请在工作台审核搜索词。")
         if current["candidates"] and st.button("将前3个候选加入工作台"):
             st.session_state["pending_topics"]="\n".join(c["keyword"] for c in current["candidates"][:3])
             st.session_state["discovery"]=current
@@ -99,6 +117,8 @@ if found:
     st.caption(f"日期范围：{found['period']}；由 TrendRadar 聚合排序，非全网热度。")
     if found["missing_dates"]:
         st.write("缺少数据日期：", found["missing_dates"])
+    if domain!="general" and found.get("unavailable"):
+        st.warning("部分数据源不可用："+ "；".join(found["unavailable"]))
     st.dataframe(found["candidates"])
     if found["candidates"] and st.button("使用前3个候选"):
         st.session_state["pending_topics"] = "\n".join(x["keyword"] for x in found["candidates"][:3])

@@ -8,8 +8,10 @@ services:
           git clone --depth 1 https://github.com/sansan0/TrendRadar.git /tmp/upstream
           cp -R /tmp/upstream/config/. /config/
         fi
+        /bin/sh /bootstrap/extend-sources.sh /config/config.yaml
     volumes:
       - trend_config:/config
+      - ./deploy/extend-sources.sh:/bootstrap/extend-sources.sh:ro
   trendradar:
     image: ${TRENDRADAR_IMAGE:-wantcat/trendradar:latest}
     depends_on:
@@ -60,6 +62,7 @@ services:
       TIKHUB_API_KEY: ${TIKHUB_API_KEY:-}
       ENABLE_LIVE_SCHEDULE: ${ENABLE_LIVE_SCHEDULE:-false}
       WEEKLY_MAX_CALLS: ${WEEKLY_MAX_CALLS:-40}
+      SCHEDULE_DOMAINS: ${SCHEDULE_DOMAINS:-general}
     volumes:
       - ./data:/app/data
     depends_on:

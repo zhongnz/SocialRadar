@@ -7,6 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from .provider import Douyin
 from .workflow import execute
+from .domains import DOMAINS
 
 
 def claim(path, week):
@@ -27,8 +28,24 @@ def tick(now, root, key, budget):
         return
     status="failed"
     try:
-        result=execute(Douyin(key,budget),data_dir=root)
-        status=result["status"]
+        domains=list(dict.fromkeys(d.strip() for d in os.getenv("SCHEDULE_DOMAINS","general").split(",")))
+        if any(d not in DOMAINS for d in domains):
+            raise ValueError("Invalid SCHEDULE_DOMAINS")
+        provider=Douyin(key,budget)
+        statuses=[]
+        for domain in domains:
+            try:
+                remaining=budget-provider.calls
+                share=remaining//(len(domains)-len(statuses))
+                if share<1:
+                    statuses.append("skipped_budget")
+                    continue
+                provider.max_calls=provider.calls+share
+                statuses.append(execute(provider,data_dir=root,domain=domain)["status"])
+            except Exception as exc:
+                statuses.append("failed")
+                print("Domain workflow failed:",domain,type(exc).__name__,flush=True)
+        status="completed" if all(s=="completed" for s in statuses) else "partial"
     except Exception as exc:
         print("Weekly workflow failed:",type(exc).__name__,flush=True)
     finally:

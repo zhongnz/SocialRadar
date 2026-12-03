@@ -98,6 +98,10 @@ def markdown(batch):
             lines.append("相关新闻标题（未经事实核验）：")
             for n in ctx.get("related", []):
                 lines.append(f"- {n['title']} ({n.get('url') or '无链接'})")
+        if ctx.get("discovery_signals"):
+            lines.append("发现依据（来源榜单快照，非历史趋势）：")
+            for signal in ctx["discovery_signals"]:
+                lines.append(f"- {signal['keyword']} · {signal.get('board', signal.get('candidate_source', ''))}")
         if "stats" not in t:
             continue
         s=t["stats"]
